@@ -1,0 +1,113 @@
+name: rombong-api
+
+# Local stack: API + SQL Server 2022 (Developer edition) + Redis, plus
+# Elasticsearch and Kibana in the optional "search" profile.
+#
+# SQL Server Developer installed on Windows? Start only what you need and run
+# the API with `go run ./cmd/api`:
+#   docker compose up -d redis                                   # SEARCH_ENGINE=sql
+#   docker compose --profile search up -d redis elasticsearch kibana  # SEARCH_ENGINE=elastic
+services:
+  api:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      APP_ENV: development
+      APP_PORT: "8080"
+      LOG_LEVEL: info
+      AUTO_MIGRATE: "true" # creates the database if needed, then runs migrations
+      DB_HOST: sqlserver
+      DB_PORT: "1433"
+      DB_USER: sa
+      DB_PASSWORD: ${DB_PASSWORD:-Rombong#2026}
+      DB_NAME: rombong
+      DB_ENCRYPT: disable
+      DB_CREATE_IF_MISSING: "true"
+      REDIS_ADDR: redis:6379
+      # sql (default) or elastic; with elastic also start the search profile:
+      # SEARCH_ENGINE=elastic docker compose --profile search up
+      SEARCH_ENGINE: ${SEARCH_ENGINE:-sql}
+      SEARCH_URL: http://elasticsearch:9200
+      SEARCH_INDEX: rombong-products
+      # Override JWT_SECRET and the admin password outside local development.
+      JWT_SECRET: ${JWT_SECRET:-local-development-secret-change-me-please-32}
+      # Flutter web (3000) and the Vue web app (5173)
+      CORS_ALLOW_ORIGINS: http://localhost:3000,http://localhost:5173
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin12345}
+      # Real payments: PAYMENT_PROVIDER=midtrans MIDTRANS_SERVER_KEY=SB-Mid-server-... docker compose up
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-simulated}
+      MIDTRANS_SERVER_KEY: ${MIDTRANS_SERVER_KEY:-}
+      MIDTRANS_PRODUCTION: ${MIDTRANS_PRODUCTION:-false}
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      # SQL Server rejects weak passwords: 8+ characters with upper, lower,
+      # digit and symbol.
+      MSSQL_SA_PASSWORD: ${DB_PASSWORD:-Rombong#2026}
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Elasticsearch 9 as a single node without security: for a laptop only.
+  # Give Docker Desktop at least 4 GB of memory (Settings > Resources).
+  elasticsearch:
+    image: elasticsearch:9.3.2
+    profiles: [search]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # Kibana: browse the index at http://localhost:5601 (Dev Tools > Console).
+  kibana:
+    image: kibana:9.3.2
+    profiles: [search]
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+volumes:
+  sqlserver_data:
+  es_data:
