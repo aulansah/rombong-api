@@ -1,0 +1,63 @@
+# Render Blueprint: the API (Docker) + a Redis-compatible Key Value.
+# The database is Azure SQL Database, created in the Azure portal (Render does
+# not offer SQL Server). Dashboard > New > Blueprint > pick this repo, then
+# fill the values marked "sync: false" when Render asks for them.
+services:
+  - type: web
+    name: rombong-api
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_PORT
+        value: "10000"
+      - key: AUTO_MIGRATE
+        value: "true"
+      # Azure SQL: <server>.database.windows.net, port 1433, the SQL login
+      # created with the server, and the database name.
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "1433"
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        value: rombong-prod
+      - key: DB_ENCRYPT
+        value: "true"
+      - key: DB_CREATE_IF_MISSING
+        value: "false"
+      - key: REDIS_ADDR
+        fromService: { type: keyvalue, name: rombong-cache, property: hostport }
+      # Product search on Bonsai (OpenSearch). Paste the cluster URL shown in
+      # the Bonsai dashboard, credentials included. Use SEARCH_ENGINE=sql to
+      # turn it off.
+      - key: SEARCH_ENGINE
+        value: elastic
+      - key: SEARCH_URL
+        sync: false
+      - key: SEARCH_INDEX
+        value: rombong-prod
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ALLOW_ORIGINS
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: PAYMENT_PROVIDER
+        value: simulated # set to midtrans and fill the key for real sandbox payments
+      - key: MIDTRANS_SERVER_KEY
+        sync: false
+
+  - type: keyvalue
+    name: rombong-cache
+    plan: free
+    region: singapore
+    ipAllowList: [] # only reachable from services in this account
